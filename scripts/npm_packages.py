@@ -85,6 +85,10 @@ def npm_version(version: str) -> str:
     npm needs three numbers, and a version that sorts wrongly in npm makes
     `npm update` keep the older one.
     """
+    # Downstream SQLite preview; preserve its local version on package builds.
+    base_version, marker, number = version.partition("+sqlite.")
+    if marker and number.isascii() and number.isdigit():
+        return npm_version(base_version) + marker + number
     match = _PEP440.match(version)
     if match is None:
         raise ValueError(f"cannot turn {version!r} into an npm version")
@@ -247,7 +251,10 @@ def stage(assets: Path, tag: str, out: Path, platforms: list[str]) -> list[Path]
     """Write one folder per package under ``out``; returns them, the launcher last."""
     meta = project_metadata()
     release_meta = _release_meta()
-    if release_meta.version_from_tag(tag) != meta["version"]:
+    # Local staging only: the upstream publishing path still requires a release tag.
+    local = "+sqlite." in meta["version"]
+    if (tag != "v" + npm_version(meta["version"]) if local else
+            release_meta.version_from_tag(tag) != meta["version"]):
         raise SystemExit(f"{tag} does not name version {meta['version']}, which pyproject.toml declares")
     version = npm_version(meta["version"])
     folders = []

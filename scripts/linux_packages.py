@@ -126,6 +126,10 @@ def package_version(version: str) -> str:
     Python. Anything this does not recognise is refused rather than guessed:
     a version that sorts wrongly makes the package manager refuse an update.
     """
+    # Downstream SQLite preview; preserve its local version on package builds.
+    base_version, marker, number = version.partition("+sqlite.")
+    if marker and number.isascii() and number.isdigit():
+        return package_version(base_version) + marker + number
     match = _PRE.match(version)
     if match is None:
         raise ValueError(f"cannot turn {version!r} into a package version")
