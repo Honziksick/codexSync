@@ -2,6 +2,14 @@
 
 Local Windows build `0.2.0a2+sqlite.2`, 14 December 2026. Based on upstream revision `a588f9c0ca083efc2b36ae129cafb2d0840dbff2` and the earlier SQLite preview `0.2.0a2+sqlite.1`. See LICENSE for the GPL terms. The patch in the private distribution applies to the upstream revision. The working tree includes all preview changes needed by this build.
 
+## Follow-up build 0.2.0a2+sqlite.3
+
+The strict reader recognizes local desktop assignments explicitly marked as pending by the local host's version 1 migration record. It requires an indexed chat, a known and validated project, and an empty native assignment. Unmarked differences and disagreements with existing native assignments still fail. The private preparation script continues to require native bindings for the five original chats.
+
+## Follow-up build 0.2.0a2+sqlite.4
+
+An explicitly pending local assignment may also refer to a chat with no row in the native index. The reader reports these chats separately and leaves their assignments out of publications until they are indexed. The updated setup helper requires all five original chats to be indexed and assigned to the expected project. It accepts both native assignments and strictly verified desktop assignments awaiting migration. This case was reproduced with a synthetic registry based on the reported Shumira diagnostics.
+
 ## Why the first transfer looked successful
 
 The earlier transfer delivered 33 chat files. Indexing the files and showing a project in the desktop app are separate operations. A legacy JSON project list could look correct even with an empty native catalogue. On the receiving machine the native project later existed, while the desktop list, order and local host map were still missing. A different third folder explained one path mismatch. It could not explain the empty sidebar.

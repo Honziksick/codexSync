@@ -450,3 +450,102 @@ class AuditTests(fixtures._Workspace):
             for name in (reg.GLOBAL, "state_5.sqlite"):
                 with reg.reader(restored / name) as copy:
                     self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 9)
+
+    def test_explicitly_pending_local_assignment_survives_in_the_project_view(self):
+        _, home = self.machine_with_catalog(assigned=False)
+        assignment = {fixtures.TID: {"projectId": "shared", "projectKind": "local"}}
+        pending = {
+            "local:" + str(home): {
+                "version": 1,
+                "projectsMigrated": True,
+                "threadAssignmentsMigrated": False,
+                "pendingThreadAssignmentIds": [fixtures.TID],
+            }
+        }
+        for key, value in (
+            ("thread-project-assignments", assignment),
+            ("electron-owner-value:app-server-projects-migration-by-host:test-owner", pending),
+        ):
+            change(home / reg.GLOBAL, "INSERT INTO settings VALUES ('global',?,?)",
+                   (key, json.dumps(value)))
+        view = reg.read(home, strict=True)
+        self.assertEqual(view.publication("Caren").bindings, {fixtures.TID: "shared"})
+        with contextlib.closing(sqlite3.connect(home / "state_5.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT project_id FROM threads").fetchone(), (None,))
+
+    def test_explicitly_pending_unindexed_chat_does_not_invent_a_binding(self):
+        _, home = self.machine_with_catalog(assigned=False)
+        change(home / "state_5.sqlite", "DELETE FROM threads WHERE id=?", (fixtures.TID,))
+        assignment = {fixtures.TID: {"projectId": "shared", "projectKind": "local"}}
+        pending = {
+            "local:" + str(home): {
+                "version": 1,
+                "projectsMigrated": True,
+                "threadAssignmentsMigrated": False,
+                "pendingThreadAssignmentIds": [fixtures.TID],
+            }
+        }
+        for key, value in (
+            ("thread-project-assignments", assignment),
+            ("electron-owner-value:app-server-projects-migration-by-host:test-owner", pending),
+        ):
+            change(home / reg.GLOBAL, "INSERT INTO settings VALUES ('global',?,?)",
+                   (key, json.dumps(value)))
+        view = reg.read(home, strict=True)
+        self.assertNotIn(fixtures.TID, view.seen)
+        self.assertNotIn(fixtures.TID, view.publication("Caren").bindings)
+        self.assertEqual(view.pending_unindexed, {fixtures.TID})
+        change(home / reg.GLOBAL, "DELETE FROM settings WHERE key LIKE 'electron-owner-value:%'")
+        with self.assertRaises(FailSafeError):
+            reg.read(home, strict=True)
+
+    def test_profile_accepts_five_verified_pending_bindings_and_reports_other_states(self):
+        _, home = self.machine_with_catalog("Shumira", assigned=False)
+        chats = [fixtures.TID] + [f"00000000-0000-4000-8000-{i:012d}" for i in range(4)]
+        for tid in chats[1:]:
+            change(home / "state_5.sqlite",
+                   "INSERT INTO threads(id,rollout_path,archived) VALUES (?,?,0)",
+                   (tid, str(self.session(home, tid))))
+        pending = {"local:" + str(home): {
+            "version": 1, "projectsMigrated": True, "threadAssignmentsMigrated": False,
+            "pendingThreadAssignmentIds": chats,
+        }}
+        assignments = {tid: {"projectId": "shared", "projectKind": "local"} for tid in chats}
+        for key, value in (
+            ("thread-project-assignments", assignments),
+            ("electron-owner-value:app-server-projects-migration-by-host:test-owner", pending),
+        ):
+            change(home / reg.GLOBAL, "INSERT INTO settings VALUES ('global',?,?)",
+                   (key, json.dumps(value)))
+        view = reg.read(home, strict=True)
+        project = view.projects["shared"]
+        profile = dict(LEGACY="shared", PROJECT_IDS={"shumira": "Shumira"}, THREADS=chats,
+                       NAME=project["name"], ROOTS=project["rootPaths"])
+        with patch.object(Path, "is_dir", return_value=True):
+            prepare.verify_project(view, "Shumira", profile)
+            view.bindings[chats[0]] = "other"
+            view.bindings.pop(chats[1])
+            view.bindings.pop(chats[2])
+            view.seen.remove(chats[2])
+            view.pending_unindexed.add(chats[2])
+            with self.assertRaises(ValueError) as error:
+                prepare.verify_project(view, "Shumira", profile)
+            for status in ("DIFFERENT_PROJECT", "UNASSIGNED", "PENDING_INDEX"):
+                self.assertIn(status, str(error.exception))
+
+    def test_explicit_review_of_one_indexed_unassigned_chat_keeps_other_checks(self):
+        _, home = self.machine_with_catalog("Shumira", assigned=False)
+        view = reg.read(home, strict=True)
+        project = view.projects["shared"]
+        profile = dict(LEGACY="shared", PROJECT_IDS={"shumira": "Shumira"}, THREADS=[fixtures.TID],
+                       NAME=project["name"], ROOTS=project["rootPaths"])
+        with patch.object(Path, "is_dir", return_value=True):
+            with self.assertRaisesRegex(ValueError, "UNASSIGNED"):
+                prepare.verify_project(view, "Shumira", profile)
+            prepare.verify_project(view, "Shumira", profile, review_unassigned=fixtures.TID)
+            self.assertNotIn(fixtures.TID, view.publication("Shumira").bindings)
+            with self.assertRaises(ValueError):
+                prepare.verify_project(view, "Shumira", profile, review_unassigned="wrong")
+            view.bindings[fixtures.TID] = "other"
+            with self.assertRaisesRegex(ValueError, "DIFFERENT_PROJECT"):
+                prepare.verify_project(view, "Shumira", profile, review_unassigned=fixtures.TID)

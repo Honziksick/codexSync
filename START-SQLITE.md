@@ -1,6 +1,6 @@
 # CodexSync SQLite pilot for Windows
 
-**Private build 0.2.0a2+sqlite.2 · 14 December 2026**
+**Private build 0.2.0a2+sqlite.4 · 14 December 2026**
 
 This release checks the two local project catalogues before transferring chats. It preserves each computer's project IDs. It does not create projects, assign chats, request indexing or repair desktop settings automatically. You must still confirm project visibility in Codex.
 
@@ -32,12 +32,12 @@ Create a fresh environment. Pip needs access to the optional Qt and Zstandard pa
 
 ~~~powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install ".\codexsync-0.2.0a2+sqlite.2-py3-none-any.whl[gui,zstd]"
+.\.venv\Scripts\python.exe -m pip install ".\codexsync-0.2.0a2+sqlite.4-py3-none-any.whl[gui,zstd]"
 .\.venv\Scripts\codexsync.exe --version
 .\.venv\Scripts\python.exe .\prepare.py
 ~~~
 
-Expect version `0.2.0a2+sqlite.2`. The helper reads `%USERPROFILE%\CodexSync\config.toml`. Use `--config "D:\path\config.toml"` for a different source. Default machine IDs are `Shumira` and `Caren`. If their case differs, supply the original spellings on **both** machines, for example `--shumira shumira --caren caren`. Never rename an existing machine just to match this example.
+Expect version `0.2.0a2+sqlite.4`. The helper reads `%USERPROFILE%\CodexSync\config.toml`. Use `--config "D:\path\config.toml"` for a different source. Default machine IDs are `Shumira` and `Caren`. If their case differs, supply the original spellings on **both** machines, for example `--shumira shumira --caren caren`. Never rename an existing machine just to match this example.
 
 Preparation validates the shared key, the machine's own ID, all six ordered folders and the five original bindings. Additional chats are allowed. A mismatch requires investigation in Codex before proceeding. The helper creates `config-sqlite-v2.toml` beside the original. It refuses to overwrite a different file and starts no sync. The new profile uses explicit path mapping in both directions, manual conflicts, no propagated deletion, no scheduled sync and dry runs by default.
 

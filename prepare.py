@@ -51,7 +51,7 @@ def project_identity():
         raise ValueError("Missing or invalid private project.local.json file.") from exc
 
 
-def verify_project(view, machine, profile):
+def verify_project(view, machine, profile, *, review_unassigned=None):
     legacy = profile["LEGACY"]
     project = view.projects.get(legacy)
     local_id = profile["PROJECT_IDS"][machine.casefold()]
@@ -65,13 +65,34 @@ def verify_project(view, machine, profile):
     for folder in roots:
         if not Path(folder).is_dir():
             raise ValueError(f"Folder unavailable: {folder}")
-    missing = [tid for tid in profile["THREADS"] if view.bindings.get(tid) != legacy]
-    if missing:
-        raise ValueError("Check the original chat assignments in Codex. " + ", ".join(missing))
+    # The strict reader accepts a desktop-only binding only for an indexed
+    # chat explicitly listed in this host's pending migration record.
+    issues = []
+    pending_count = 0
+    for tid in profile["THREADS"]:
+        if tid in view.pending_unindexed:
+            status = "PENDING_INDEX"
+        elif tid not in view.seen:
+            status = "NOT_INDEXED"
+        elif tid not in view.bindings:
+            if tid == review_unassigned:
+                print("Review required. Indexed chat has no verified project assignment:", tid)
+                continue
+            status = "UNASSIGNED"
+        elif view.bindings[tid] != legacy:
+            status = "DIFFERENT_PROJECT"
+        else:
+            pending_count += int(tid in view.desktop_only)
+            continue
+        issues.append(f"{status} {tid}")
+    if issues:
+        raise ValueError("Check the original chat assignments in Codex.\n" + "\n".join(issues))
+    if pending_count:
+        print("Verified original desktop assignments awaiting migration:", pending_count)
 
 
-def prepare(source, a, b):
-    if __version__ != "0.2.0a2+sqlite.2":
+def prepare(source, a, b, *, review_unassigned=None):
+    if __version__ != "0.2.0a2+sqlite.4":
         raise ValueError("Run this script with Python from the new virtual environment.")
     if a.casefold() != "shumira" or b.casefold() != "caren":
         raise ValueError("Check both machine IDs.")
@@ -88,7 +109,7 @@ def prepare(source, a, b):
         raise ValueError("Missing .codex-global-state.sqlite. Verify the Codex directory.")
     view = read(home, strict=True)
     profile = project_identity()
-    verify_project(view, machine, profile)
+    verify_project(view, machine, profile, review_unassigned=review_unassigned)
     left_path, right_path = profile["ROOTS"][2], profile["OTHER_BACKUP"]
     if not os.environ.get("LOCALAPPDATA"):
         raise ValueError("This profile requires Windows with LOCALAPPDATA.")
@@ -147,6 +168,8 @@ def prepare(source, a, b):
     elif target.read_text(encoding="utf-8") != text:
         raise ValueError("Refusing to overwrite an existing configuration with different contents: " + str(target))
     print(machine, "SQLite:", len(view.projects), "projects,", len(view.bindings), "bindings.")
+    if view.pending_unindexed:
+        print("Desktop assignments awaiting indexing:", len(view.pending_unindexed))
     print("Configuration:", target)
     print("Local backups:", copies)
     print("All chats and archives are included. Settings and project files are excluded.")
@@ -158,8 +181,10 @@ if __name__ == "__main__":
     parser.add_argument("--shumira", default="Shumira")
     parser.add_argument("--caren", default="Caren")
     parser.add_argument("--config", type=Path, default=Path.home() / "CodexSync" / "config.toml")
+    parser.add_argument("--review-unassigned", metavar="CHAT_ID",
+                        help="Prepare the profile with one known unassigned chat left for review.")
     args = parser.parse_args()
     try:
-        prepare(args.config, args.shumira, args.caren)
+        prepare(args.config, args.shumira, args.caren, review_unassigned=args.review_unassigned)
     except (OSError, ValueError, CodexSyncError) as exc:
         raise SystemExit("STOP: " + str(exc))
