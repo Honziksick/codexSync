@@ -79,6 +79,12 @@ For the optional interface, run `& ".\.venv\Scripts\codexsync-gui.exe" -c $cfg`.
 | `MISSING_FOLDER`, `LOCAL_ROOTS_DIFFER`, `AMBIGUOUS_MAPPING` | Verify each path, ordering and direction of mapping. Make folders available locally before continuing. |
 | Partial sync, incomplete history or delivery error | Keep the other computer idle. Preserve both copies and the logs. Wait for missing files, review the cause and retry on the same PC. Follow recovery instructions if an unfinished operation is reported. |
 
+Use `projects import-preview --source-machine Shumira` after receiving
+histories to inspect proposed projects, root folders, and chat readiness.
+The source build provides this read-only command. The experiment has
+verified App Server import in scratch profiles. Production import awaits
+verification in the Codex Desktop sidebar.
+
 ## Stopping and recovery
 
 Stop both sync clients on unexpected changes. Preserve the affected machine's verified archives and current files. Reverting the configuration or uninstalling the wheel does not undo transfers. Avoid running older clients against the shared workspace. The new `projects-sqlite-v2` directory keeps immutable revisions beside the existing manifest. Retain the whole directory. A missing predecessor blocks further publication. Do not merge the preview's v1 directory into it.
