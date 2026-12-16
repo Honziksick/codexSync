@@ -66,7 +66,7 @@ class NativeTests(_Workspace):
         return sync_projects(cfg, confirm_plan=plan.plan_id)
 
     def test_sqlite_wins_over_stale_json_and_empty_legacy_map(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         d = scan_chats(cfg)
         self.assertIn("shared", d.projects)
         self.assertEqual(d.chats[0].project_id, "shared")
@@ -78,8 +78,8 @@ class NativeTests(_Workspace):
             self.assertTrue(_is_semantic_owned(".codex-global-state.sqlite" + suffix))
 
     def test_bidirectional_and_no_blind_reassignment(self):
-        a, pa = self.pc("Shumira", THERE)
-        b, pb = self.pc("Caren", HERE, False)
+        a, pa = self.pc("Laptop", THERE)
+        b, pb = self.pc("Desktop", HERE, False)
         files = [p for d in (pa, pb) for p in d.iterdir() if p.is_file()]
         before = {p: p.read_bytes() for p in files}
         self.publish(a)
@@ -88,8 +88,8 @@ class NativeTests(_Workspace):
         self.assertFalse(preview.plan.writes)
         self.publish(b)
         for cfg, source, target, old, new in [
-            (b, "Shumira", "Caren", THERE, HERE),
-            (a, "Caren", "Shumira", HERE, THERE),
+            (b, "Laptop", "Desktop", THERE, HERE),
+            (a, "Desktop", "Laptop", HERE, THERE),
         ]:
             mapped = apply_path_mapping(
                 old + r"\src",
@@ -99,18 +99,18 @@ class NativeTests(_Workspace):
             )
             self.assertEqual(mapped.target_path, new + r"\src")
         self.assertEqual(before, {p: p.read_bytes() for p in files})
-        self.assertEqual(read_board(preview.root).own("Shumira").bindings, {TID: "shared"})
+        self.assertEqual(read_board(preview.root).own("Laptop").bindings, {TID: "shared"})
         self.assertFalse(self.publish(b).published)
 
     def test_unknown_schema_cannot_fall_back_to_stale_json(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
             db.execute("DROP TABLE project_roots")
         with self.assertRaises(FailSafeError):
             self.publish(cfg)
 
     def test_changed_catalogue_invalidates_plan(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         plan = sync_projects(cfg).plan
         with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
             db.execute("UPDATE projects SET name='Changed'")
@@ -119,8 +119,8 @@ class NativeTests(_Workspace):
             sync_projects(cfg, confirm_plan=plan.plan_id)
 
     def test_new_chat_and_return_continuation_keep_both_project_ids(self):
-        a, pa = self.pc("Shumira", THERE)
-        b, pb = self.pc("Caren", HERE)
+        a, pa = self.pc("Laptop", THERE)
+        b, pb = self.pc("Desktop", HERE)
         new = "44444444-4444-4444-4444-444444444444"
         created = self.session(pa, new)
         run_handoff(a)
@@ -138,20 +138,20 @@ class NativeTests(_Workspace):
                 )
 
     def test_import_key_fallback_and_foreign_host_do_not_override_local_id(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         with closing(sqlite3.connect(root / ".codex-global-state.sqlite")) as db:
             db.execute(
                 "UPDATE settings SET value=? WHERE key=?",
-                (json.dumps({"local:/elsewhere": {"other": "Caren"}}), KEY),
+                (json.dumps({"local:/elsewhere": {"other": "Desktop"}}), KEY),
             )
             db.commit()
         with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
-            db.execute("INSERT INTO project_idempotency_keys VALUES ('shared','Caren')")
+            db.execute("INSERT INTO project_idempotency_keys VALUES ('shared','Desktop')")
             db.commit()
         self.assertEqual(scan_chats(cfg).chats[0].project_id, "shared")
 
     def test_native_sqlite_is_read_even_when_json_is_gone_and_wal_is_live(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         (root / ".codex-global-state.json").unlink()
         with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -160,7 +160,7 @@ class NativeTests(_Workspace):
             self.assertEqual(scan_chats(cfg).projects["shared"].name, "WAL only")
 
     def test_missing_table_stops_full_handoff_before_mirror_changes(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
             db.execute("DROP TABLE projects")
         with self.assertRaises(FailSafeError):
@@ -170,15 +170,15 @@ class NativeTests(_Workspace):
     def test_no_legacy_repair_even_when_json_exists(self):
         from codexsync.app import scan_repair_projects
 
-        cfg, _root = self.pc("Caren", HERE)
+        cfg, _root = self.pc("Desktop", HERE)
         with self.assertRaises(FailSafeError):
-            scan_repair_projects(cfg, source_machine="Shumira", target_machine="Caren")
+            scan_repair_projects(cfg, source_machine="Laptop", target_machine="Desktop")
 
     def test_disagreeing_histories_remain_intact(self):
         from codexsync.exceptions import ChatDecisionsNeeded
 
-        a, pa = self.pc("Shumira", THERE)
-        b, pb = self.pc("Caren", HERE)
+        a, pa = self.pc("Laptop", THERE)
+        b, pb = self.pc("Desktop", HERE)
         run_handoff(a)
         run_handoff(b)
         s = self.session(pa, TID, records=2)
@@ -192,7 +192,7 @@ class NativeTests(_Workspace):
         self.assertEqual((s.read_bytes(), t.read_bytes()), before)
 
     def test_strict_profile_does_not_fall_back_to_json_if_marker_disappears(self):
-        cfg, root = self.pc("Caren", HERE)
+        cfg, root = self.pc("Desktop", HERE)
         cfg.write_text(cfg.read_text().replace("[sync]", "[sync]\nrequire_sqlite_registry = true"))
         (root / ".codex-global-state.sqlite").unlink()
         with self.assertRaisesRegex(ConfigError, "require_sqlite_registry"):

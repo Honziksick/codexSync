@@ -37,11 +37,11 @@ class ProjectImportPreviewTests(unittest.TestCase):
             },
             seen=set(),
             ids={},
-        ).publication("Caren")
+        ).publication("Desktop")
 
     def preview(self):
         return build_import_preview(
-            "Shumira", self.local, self.peer, lambda peer, root: root,
+            "Laptop", self.local, self.peer, lambda peer, root: root,
             usable_histories={"ready", "conflict", "bound"}, protected_roots=(self.state,),
         )
 
@@ -63,7 +63,7 @@ class ProjectImportPreviewTests(unittest.TestCase):
         self.peer.projects["incoming"]["rootPaths"] = [str(self.state / "sensitive")]
         self.peer.projects["empty"]["rootPaths"] = [str(self.missing)]
         plan = build_import_preview(
-            "Shumira", self.local, self.peer,
+            "Laptop", self.local, self.peer,
             lambda peer, root: str(self.present) if root == str(self.missing) else root,
             usable_histories={"bound"}, protected_roots=(self.state,),
         )
@@ -100,7 +100,7 @@ class ProjectImportPreviewTests(unittest.TestCase):
         self.local.seen.add("visible")
         self.peer.bindings["visible"] = "existing"
         plan = build_import_preview(
-            "Shumira", self.local, self.peer, lambda peer, root: root,
+            "Laptop", self.local, self.peer, lambda peer, root: root,
             usable_histories={"bound", "visible"}, protected_roots=(self.state,),
             indexed_folders={"visible": str(self.present)},
         )
@@ -120,7 +120,7 @@ class ProjectImportPreviewTests(unittest.TestCase):
 
     def test_already_assigned_chat_without_history_still_needs_review(self):
         preview = build_import_preview(
-            "Shumira", self.local, self.peer, lambda peer, root: root,
+            "Laptop", self.local, self.peer, lambda peer, root: root,
             usable_histories=set(), protected_roots=(self.state,),
         )
         item = next(item for item in preview.projects if item.project_key == "existing")

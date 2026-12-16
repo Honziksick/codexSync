@@ -1,7 +1,6 @@
 """Failures observed during the two-PC SQLite preview audit."""
 
 import contextlib
-import importlib.util
 from pathlib import Path
 import json
 import sqlite3
@@ -14,12 +13,6 @@ from codexsync.exceptions import ConfigError, FailSafeError
 from codexsync.project_sync import read_board
 import test_native_registry as fixtures
 
-# The helper ships next to the wheel and lives outside the installed package.
-_spec = importlib.util.spec_from_file_location("prepare", Path(__file__).resolve().parents[1] / "prepare.py")
-prepare = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(prepare)
-
-
 def change(path, sql, args=()):
     with contextlib.closing(sqlite3.connect(path)) as db:
         db.execute(sql, args)
@@ -30,8 +23,8 @@ class AuditTests(fixtures._Workspace):
     pc = fixtures.NativeTests.pc
     publish = fixtures.NativeTests.publish
 
-    def machine_with_catalog(self, machine="Caren", assigned=True):
-        cfg, home = self.pc(machine, fixtures.HERE if machine=="Caren" else fixtures.THERE, assigned)
+    def machine_with_catalog(self, machine="Desktop", assigned=True):
+        cfg, home = self.pc(machine, fixtures.HERE if machine=="Desktop" else fixtures.THERE, assigned)
         db = home / "state_5.sqlite"
         change(db, "INSERT INTO project_idempotency_keys VALUES ('shared',?)", (machine,))
         change(db, "ALTER TABLE threads ADD COLUMN name TEXT")
@@ -48,7 +41,7 @@ class AuditTests(fixtures._Workspace):
                    (key,json.dumps(value)))
 
     def test_dry_run_omits_assignment_warning_when_chat_is_visible_by_folder(self):
-        source, _ = self.machine_with_catalog("Shumira")
+        source, _ = self.machine_with_catalog("Laptop")
         target, home = self.machine_with_catalog(assigned=False)
         self.publish(source)
         project = reg.read(home, strict=True).projects["shared"]
@@ -68,7 +61,7 @@ class AuditTests(fixtures._Workspace):
 
     def paired_import(self, *, shared_import_root=False):
         source, origin = self.machine_with_catalog()
-        target, home = self.machine_with_catalog("Shumira", assigned=False)
+        target, home = self.machine_with_catalog("Laptop", assigned=False)
         shared = self.root / "shared-root"
         shared.mkdir()
         for directory in (origin, home):
@@ -76,7 +69,7 @@ class AuditTests(fixtures._Workspace):
             change(directory / "state_5.sqlite", "UPDATE project_roots SET path=?", (str(shared),))
             self.desktop(directory)
         keys = ["10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002"]
-        mapping = {"shared": "Caren"}
+        mapping = {"shared": "Desktop"}
         for index, key in enumerate(keys):
             mapping[key] = key
             change(origin / "state_5.sqlite", "INSERT INTO projects VALUES (?,?,?)", (key, f"New {index}", index+1))
@@ -209,7 +202,7 @@ class AuditTests(fixtures._Workspace):
         cfg, home = self.machine_with_catalog()
         db = home / "state_5.sqlite"
         change(db, "INSERT INTO project_idempotency_keys VALUES ('removed', 'old-id')")
-        mapping = {"local:" + str(home): {"shared": "Caren", "removed": "old-id"}}
+        mapping = {"local:" + str(home): {"shared": "Desktop", "removed": "old-id"}}
         change(home / reg.GLOBAL, "UPDATE settings SET value=? WHERE key=?", (json.dumps(mapping), reg.HOST_MAP))
         before = reg.stamp(home)
         for strict in (True, False):
@@ -226,7 +219,7 @@ class AuditTests(fixtures._Workspace):
         cfg,_ = self.machine_with_catalog()
         board = app.projects_root(load_config(cfg))
         board.mkdir()
-        (board/"Shumira.json").write_bytes(b'{"format":')
+        (board/"Laptop.json").write_bytes(b'{"format":')
         with self.assertRaises(FailSafeError):
             app.preview_full_sync(cfg)
         with self.assertRaises(FailSafeError):
@@ -239,13 +232,13 @@ class AuditTests(fixtures._Workspace):
         with patch.object(reg, "publish", side_effect=OSError("disk full")):
             with self.assertRaisesRegex(FailSafeError,"[Pp]artial"):
                 app.run_handoff(cfg)
-        self.assertFalse((self.handoff_root/"Caren.json").exists())
+        self.assertFalse((self.handoff_root/"Desktop.json").exists())
         self.assertTrue(app.run_handoff(cfg).handed_off)
 
     def test_case_twin_must_not_lose_its_only_copy(self):
         cfg,home = self.machine_with_catalog()
         root = app.projects_root(load_config(cfg))
-        target = project_sync.write_publication(root,reg.read(home).publication("CAREN"))
+        target = project_sync.write_publication(root,reg.read(home).publication("DESKTOP"))
         before = target.read_bytes()
         with self.assertRaises((ConfigError,FailSafeError)):
             self.publish(cfg)
@@ -254,7 +247,7 @@ class AuditTests(fixtures._Workspace):
     def test_own_publication_arriving_after_preview_invalidates_confirmation(self):
         cfg,home = self.machine_with_catalog()
         result = app.sync_projects(cfg)
-        revised = reg.read(home).publication("Caren")
+        revised = reg.read(home).publication("Desktop")
         revised.projects["shared"]["name"]="Changed"
         target = project_sync.write_publication(result.root,revised)
         before = target.read_bytes()
@@ -265,7 +258,7 @@ class AuditTests(fixtures._Workspace):
     def test_publishing_a_change_preserves_original_and_refuses_a_gap(self):
         cfg,home = self.machine_with_catalog()
         root = self.publish(cfg).root
-        first = root/"Caren.json"
+        first = root/"Desktop.json"
         original = first.read_bytes()
         change(home/"state_5.sqlite","UPDATE threads SET project_id=NULL")
         self.assertTrue(self.publish(cfg).published)
@@ -276,12 +269,12 @@ class AuditTests(fixtures._Workspace):
             self.publish(cfg)
 
     def test_same_chat_returns_with_its_appended_messages_and_assignment_review(self):
-        a,pa = self.machine_with_catalog("Shumira")
+        a,pa = self.machine_with_catalog("Laptop")
         b,pb = self.machine_with_catalog()
         tid = "44444444-4444-4444-4444-444444444444"
         created = self.session(pa,tid)
         created.write_bytes(created.read_bytes().replace(b'"C:/work"',json.dumps(fixtures.THERE).encode()))
-        change(pa/"state_5.sqlite","INSERT INTO threads(id,rollout_path,archived,project_id) VALUES (?,?,0,'Shumira')",
+        change(pa/"state_5.sqlite","INSERT INTO threads(id,rollout_path,archived,project_id) VALUES (?,?,0,'Laptop')",
                (tid,str(created)))
         app.run_handoff(a)
         summary = app.summarize_full_sync(app.preview_full_sync(b))
@@ -293,18 +286,18 @@ class AuditTests(fixtures._Workspace):
         self.assertIn("ASSIGN_IN_CODEX",str(app.sync_projects(b).native_notes))
         chat = next(c for c in app.scan_chats(b).chats if c.session_id==tid)
         self.assertEqual(chat.association.value,"DERIVED_VIA_MAPPING")
-        change(pb/"state_5.sqlite","UPDATE threads SET project_id='Caren' WHERE id=?",(tid,))
+        change(pb/"state_5.sqlite","UPDATE threads SET project_id='Desktop' WHERE id=?",(tid,))
         with dest.open("ab") as stream:
             stream.write(b'{"type": "event", "n": 2}\n')
         app.run_handoff(b)
         app.run_handoff(a)
         self.assertEqual(created.read_bytes(),dest.read_bytes())
         self.assertFalse(app.sync_projects(a).native_notes)
-        self.assertEqual(reg.read(pa).ids,{"Shumira":"shared"})
-        self.assertEqual(reg.read(pb).ids,{"Caren":"shared"})
+        self.assertEqual(reg.read(pa).ids,{"Laptop":"shared"})
+        self.assertEqual(reg.read(pb).ids,{"Desktop":"shared"})
 
     def test_root_mismatch_and_unassigned_chat_survive_the_full_summary(self):
-        a,_ = self.machine_with_catalog("Shumira")
+        a,_ = self.machine_with_catalog("Laptop")
         b,pb = self.machine_with_catalog(assigned=False)
         change(pb/"state_5.sqlite","UPDATE project_roots SET path='D:/other' WHERE position=4")
         self.desktop(pb)
@@ -314,7 +307,7 @@ class AuditTests(fixtures._Workspace):
         self.assertIn("ASSIGN_IN_CODEX",str(report.project_review))
 
     def test_all_roots_are_checked_even_when_the_first_exists(self):
-        a,_ = self.machine_with_catalog("Shumira")
+        a,_ = self.machine_with_catalog("Laptop")
         b,pb = self.machine_with_catalog()
         self.publish(a)
         app.check_project_files(a,publish=True)
@@ -340,22 +333,9 @@ class AuditTests(fixtures._Workspace):
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(),("ok",))
             self.assertEqual(reg.read(copy).bindings,reg.read(home).bindings)
 
-    def test_profile_rejects_an_unrelated_project_using_the_same_folder(self):
-        cfg,home = self.machine_with_catalog()
-        change(home/"state_5.sqlite","DELETE FROM project_roots WHERE position <> 2")
-        change(home/"state_5.sqlite","UPDATE projects SET name='Unrelated'")
-        self.desktop(home)
-        identity = dict(LEGACY="shared", PROJECT_IDS={"caren": "Caren"}, THREADS=[fixtures.TID],
-                        NAME="06 Project", ROOTS=["a", "b", fixtures.THERE, "d", "e", "f"],
-                        OTHER_BACKUP=fixtures.HERE)
-        with patch.object(prepare, "project_identity", return_value=identity), self.assertRaises(ValueError):
-            prepare.prepare(cfg,"Shumira","Caren")
-        self.assertFalse(cfg.with_name("config-sqlite.toml").exists())
-        self.assertFalse(cfg.with_name("config-sqlite-v2.toml").exists())
-
     def test_incoming_file_between_stage_and_install_survives(self):
         cfg,home = self.machine_with_catalog()
-        incoming = reg.read(home).publication("Caren")
+        incoming = reg.read(home).publication("Desktop")
         incoming.projects["shared"]["name"]="Concurrent change"
         result = app.sync_projects(cfg)
         install = reg._install
@@ -365,7 +345,7 @@ class AuditTests(fixtures._Workspace):
         with patch.object(reg, "_install",side_effect=race):
             with self.assertRaises(FailSafeError):
                 self.publish(cfg)
-        self.assertEqual(read_board(result.root).own("Caren").content,incoming.content)
+        self.assertEqual(read_board(result.root).own("Desktop").content,incoming.content)
 
     def test_rejected_native_backup_does_not_prune_the_last_valid_copy(self):
         cfg,home = self.machine_with_catalog()
@@ -378,7 +358,7 @@ class AuditTests(fixtures._Workspace):
         import io
         from codexsync import cli
         from unittest.mock import Mock
-        a,_ = self.machine_with_catalog("Shumira")
+        a,_ = self.machine_with_catalog("Laptop")
         b,_ = self.machine_with_catalog(assigned=False)
         self.publish(a)
         preview = app.summarize_full_sync(app.preview_full_sync(b))
@@ -431,24 +411,6 @@ class AuditTests(fixtures._Workspace):
         self.assertIn(missing," ".join(summary.project_review))
         self.assertIn("MISSING_FOLDER",str(summary.project_review))
 
-    def test_config_creation_is_repeatable_even_with_the_preview_profile_present(self):
-        cfg,home = self.machine_with_catalog()
-        original = cfg.read_bytes()
-        old = self.write(cfg.with_name("config-sqlite.toml"),"previous")
-        profile = dict(ROOTS=["a", "b", fixtures.THERE], OTHER_BACKUP=fixtures.HERE)
-        with patch.object(prepare, "verify_project"), patch.object(
-            prepare, "project_identity", return_value=profile
-        ), patch.dict("os.environ", {"LOCALAPPDATA": str(self.root)}):
-            for _ in range(2):
-                prepare.prepare(cfg,"Shumira","Caren")
-        self.assertEqual(cfg.read_bytes(),original)
-        self.assertEqual(old.read_text(),"previous")
-        new = load_config(cfg.with_name("config-sqlite-v2.toml"))
-        self.assertTrue(new.sync.dry_run_default and new.sync.require_sqlite_registry)
-        self.assertFalse(new.state_backup.at_login)
-        self.assertTrue(new.state_backup.root_dir.is_relative_to(self.root))
-        self.assertEqual(new.paths.local_state_dir,home)
-
     def test_strict_profile_missing_home_cannot_switch_to_another_user_directory(self):
         from codexsync.state_locator import locate_local_state_dir
         cfg,home = self.machine_with_catalog()
@@ -458,20 +420,20 @@ class AuditTests(fixtures._Workspace):
                 locate_local_state_dir(load_config(cfg))
 
     def test_delivery_waits_for_the_source_list_even_if_the_chat_arrived_first(self):
-        a,_ = self.machine_with_catalog("Shumira")
+        a,_ = self.machine_with_catalog("Laptop")
         b,_ = self.machine_with_catalog()
         sent = app.run_handoff(a)
         self.assertTrue(sent.handed_off)
-        path = app.projects_root(load_config(a))/"Shumira.json"
+        path = app.projects_root(load_config(a))/"Laptop.json"
         original = path.read_bytes()
         path.unlink()
         with self.assertRaises(app.HandoffNotDelivered):
             app.run_handoff(b,wait_seconds=0)
         path.write_bytes(original)
-        self.assertIn("Shumira",app.run_handoff(b,wait_seconds=0).taken)
+        self.assertIn("Laptop",app.run_handoff(b,wait_seconds=0).taken)
 
     def test_assignment_only_change_is_delivered_after_the_initial_chat(self):
-        a,home = self.machine_with_catalog("Shumira")
+        a,home = self.machine_with_catalog("Laptop")
         app.run_handoff(a)
         change(home/"state_5.sqlite","UPDATE threads SET project_id=NULL")
         self.assertTrue(app.run_handoff(a).handed_off)
@@ -481,7 +443,7 @@ class AuditTests(fixtures._Workspace):
         cfg,home = self.machine_with_catalog()
         with patch.object(reg,"now_utc",return_value="2026-12-14T12:00:00Z"):
             self.publish(cfg)
-            for pid in (None,"Caren",None):
+            for pid in (None,"Desktop",None):
                 change(home/"state_5.sqlite","UPDATE threads SET project_id=?",(pid,))
                 self.assertTrue(self.publish(cfg).published)
             self.assertFalse(self.publish(cfg).published)
@@ -531,22 +493,6 @@ class AuditTests(fixtures._Workspace):
         with patch("codexsync.project_files._hash", side_effect=AssertionError("opened auth file")):
             result = read_files_state(directory, secrets=SecretRule("hash"))
         self.assertNotIn("nested/AUTH.JSON",result.entries)
-
-    def test_profile_rejects_reused_local_project_id(self):
-        from uuid import uuid4
-
-        one_id = str(uuid4())
-        profile = dict(
-            LEGACY=str(uuid4()),
-            PROJECT_IDS={"shumira": one_id, "caren": one_id},
-            THREADS=[str(uuid4()) for _ in range(5)],
-            NAME="Example",
-            ROOTS=[str(self.root / str(i)) for i in range(6)],
-            OTHER_BACKUP=str(self.root / "other"),
-        )
-        with patch("pathlib.Path.read_text", return_value=json.dumps(profile)):
-            with self.assertRaises(ValueError):
-                prepare.project_identity()
 
     def test_interrupted_assignment_publication_is_announced_on_retry(self):
         cfg, home = self.machine_with_catalog()
@@ -620,7 +566,7 @@ class AuditTests(fixtures._Workspace):
             change(home / reg.GLOBAL, "INSERT INTO settings VALUES ('global',?,?)",
                    (key, json.dumps(value)))
         view = reg.read(home, strict=True)
-        self.assertEqual(view.publication("Caren").bindings, {fixtures.TID: "shared"})
+        self.assertEqual(view.publication("Desktop").bindings, {fixtures.TID: "shared"})
         with contextlib.closing(sqlite3.connect(home / "state_5.sqlite")) as db:
             self.assertEqual(db.execute("SELECT project_id FROM threads").fetchone(), (None,))
 
@@ -644,68 +590,17 @@ class AuditTests(fixtures._Workspace):
                    (key, json.dumps(value)))
         view = reg.read(home, strict=True)
         self.assertNotIn(fixtures.TID, view.seen)
-        self.assertNotIn(fixtures.TID, view.publication("Caren").bindings)
+        self.assertNotIn(fixtures.TID, view.publication("Desktop").bindings)
         self.assertEqual(view.pending_unindexed, {fixtures.TID})
         change(home / reg.GLOBAL, "DELETE FROM settings WHERE key LIKE 'electron-owner-value:%'")
         with self.assertRaises(FailSafeError):
             reg.read(home, strict=True)
 
-    def test_profile_accepts_five_verified_pending_bindings_and_reports_other_states(self):
-        _, home = self.machine_with_catalog("Shumira", assigned=False)
-        chats = [fixtures.TID] + [f"00000000-0000-4000-8000-{i:012d}" for i in range(4)]
-        for tid in chats[1:]:
-            change(home / "state_5.sqlite",
-                   "INSERT INTO threads(id,rollout_path,archived) VALUES (?,?,0)",
-                   (tid, str(self.session(home, tid))))
-        pending = {"local:" + str(home): {
-            "version": 1, "projectsMigrated": True, "threadAssignmentsMigrated": False,
-            "pendingThreadAssignmentIds": chats,
-        }}
-        assignments = {tid: {"projectId": "shared", "projectKind": "local"} for tid in chats}
-        for key, value in (
-            ("thread-project-assignments", assignments),
-            ("electron-owner-value:app-server-projects-migration-by-host:test-owner", pending),
-        ):
-            change(home / reg.GLOBAL, "INSERT INTO settings VALUES ('global',?,?)",
-                   (key, json.dumps(value)))
-        view = reg.read(home, strict=True)
-        project = view.projects["shared"]
-        profile = dict(LEGACY="shared", PROJECT_IDS={"shumira": "Shumira"}, THREADS=chats,
-                       NAME=project["name"], ROOTS=project["rootPaths"])
-        with patch.object(Path, "is_dir", return_value=True):
-            prepare.verify_project(view, "Shumira", profile)
-            view.bindings[chats[0]] = "other"
-            view.bindings.pop(chats[1])
-            view.bindings.pop(chats[2])
-            view.seen.remove(chats[2])
-            view.pending_unindexed.add(chats[2])
-            with self.assertRaises(ValueError) as error:
-                prepare.verify_project(view, "Shumira", profile)
-            for status in ("DIFFERENT_PROJECT", "UNASSIGNED", "PENDING_INDEX"):
-                self.assertIn(status, str(error.exception))
-
-    def test_explicit_review_of_one_indexed_unassigned_chat_keeps_other_checks(self):
-        _, home = self.machine_with_catalog("Shumira", assigned=False)
-        view = reg.read(home, strict=True)
-        project = view.projects["shared"]
-        profile = dict(LEGACY="shared", PROJECT_IDS={"shumira": "Shumira"}, THREADS=[fixtures.TID],
-                       NAME=project["name"], ROOTS=project["rootPaths"])
-        with patch.object(Path, "is_dir", return_value=True):
-            with self.assertRaisesRegex(ValueError, "UNASSIGNED"):
-                prepare.verify_project(view, "Shumira", profile)
-            prepare.verify_project(view, "Shumira", profile, review_unassigned=fixtures.TID)
-            self.assertNotIn(fixtures.TID, view.publication("Shumira").bindings)
-            with self.assertRaises(ValueError):
-                prepare.verify_project(view, "Shumira", profile, review_unassigned="wrong")
-            view.bindings[fixtures.TID] = "other"
-            with self.assertRaisesRegex(ValueError, "DIFFERENT_PROJECT"):
-                prepare.verify_project(view, "Shumira", profile, review_unassigned=fixtures.TID)
-
     def test_preview_and_plan_rebuild_never_open_live_wal_shared_index(self):
         import os
         from codexsync import sqlite_audit
 
-        cfg, home = self.machine_with_catalog("Shumira")
+        cfg, home = self.machine_with_catalog("Laptop")
         database = home / "state_5.sqlite"
         with contextlib.closing(sqlite3.connect(database)) as writer:
             writer.execute("PRAGMA journal_mode=WAL")
@@ -729,7 +624,7 @@ class AuditTests(fixtures._Workspace):
             return real_connect(path, timeout)
 
         with patch.object(sqlite_audit, "_read_only_connect", side_effect=connect):
-            plan = app.scan_session_transfer(cfg, source_machine="Shumira", target_machine="Caren")
+            plan = app.scan_session_transfer(cfg, source_machine="Laptop", target_machine="Desktop")
             fresh, _, _ = app._rebuild_transfer_plan(load_config(cfg), home, self.cloud, plan, None)
         self.assertFalse(plan.volatile)
         self.assertEqual(fresh.plan_id, plan.plan_id)
@@ -740,22 +635,22 @@ class AuditTests(fixtures._Workspace):
         import io
         from codexsync import cli
 
-        source_cfg, source_home = self.machine_with_catalog("Caren")
-        target_cfg, target_home = self.machine_with_catalog("Shumira", assigned=False)
+        source_cfg, source_home = self.machine_with_catalog("Desktop")
+        target_cfg, target_home = self.machine_with_catalog("Laptop", assigned=False)
         destination = self.root / "incoming-empty-project"
         change(source_home / "state_5.sqlite", "INSERT INTO projects VALUES ('empty', 'Empty', 1)")
         change(source_home / "state_5.sqlite", "INSERT INTO project_roots VALUES ('empty', ?, 0)",
                (str(destination),))
         global_db = source_home / reg.GLOBAL
         change(global_db, "INSERT OR REPLACE INTO settings VALUES ('global',?,?)",
-               (reg.HOST_MAP, json.dumps({"local:" + str(source_home): {"shared": "Caren", "empty": "empty"}})))
+               (reg.HOST_MAP, json.dumps({"local:" + str(source_home): {"shared": "Desktop", "empty": "empty"}})))
         self.desktop(source_home)
         self.publish(source_cfg)
         before = reg.stamp(target_home)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             status = cli.main(["-c", str(target_cfg), "projects", "import-preview",
-                               "--source-machine", "Caren", "--json"])
+                               "--source-machine", "Desktop", "--json"])
         self.assertEqual(status, 0)
         result = json.loads(output.getvalue())
         empty = next(item for item in result["projects"] if item["project_key"] == "empty")
