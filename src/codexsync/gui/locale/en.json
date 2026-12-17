@@ -19,6 +19,7 @@
   "projects.import.ALREADY_ASSIGNED": "Already assigned",
   "projects.import.DIFFERENT_PROJECT": "Assigned elsewhere",
   "projects.import.WAITING_FOR_INDEX": "Waiting for Codex to index",
+  "projects.import.PROTECTED_ASSIGNMENT": "Local chat assignment is protected",
   "projects.import.MISSING_HISTORY": "Check chat history",
   "projects.import.LOCAL_ROOTS_DIFFER": "Local folders differ",
   "projects.import.LOCAL_PROJECT_COLLISION": "Folder used by another project",

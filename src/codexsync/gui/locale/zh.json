@@ -19,6 +19,7 @@
   "projects.import.ALREADY_ASSIGNED": "已分配",
   "projects.import.DIFFERENT_PROJECT": "已分配到其他项目",
   "projects.import.WAITING_FOR_INDEX": "等待 Codex 建立索引",
+  "projects.import.PROTECTED_ASSIGNMENT": "本地聊天归属受保护",
   "projects.import.MISSING_HISTORY": "请检查聊天记录",
   "projects.import.LOCAL_ROOTS_DIFFER": "本地文件夹不同",
   "projects.import.LOCAL_PROJECT_COLLISION": "文件夹已用于其他项目",

@@ -1339,12 +1339,27 @@ def apply_project_import(config_path: Path, source_machine: str, confirm_plan: s
     before = native.stamp(home)
     if not confirmed():
         raise FailSafeError("No ready project imports")
+    machine = _handoff_machine(cfg)
+    family = "project-import"
+    journals = JournalStore(cfg.paths.temp_dir)
+
+    def require_recovery_clear():
+        journals.require_clear(family, machine_id=machine, local_state_only=True)
+
+    with OperationLock(cfg.paths.temp_dir, state_root=home, machine_id=machine, family=family):
+        journals.close_abandoned(machine)
+        require_recovery_clear()
     backup = create_state_backup(cfg, gate=gate)
     LOG.info("Pre-import backup saved to %s", backup.path)
-    with OperationLock(cfg.paths.temp_dir, state_root=home, machine_id=_handoff_machine(cfg),
-                       family="project-import"):
+    with OperationLock(cfg.paths.temp_dir, state_root=home, machine_id=machine, family=family):
+        require_recovery_clear()
         items = confirmed()
-        commit(home, items, lambda: gate.require(OperationKind.PROJECT_SYNC, final=True), before)
+
+        def final_check():
+            require_recovery_clear()
+            gate.require(OperationKind.PROJECT_SYNC, final=True)
+
+        commit(home, items, final_check, before)
         view = native.read(home, strict=True)
         for item in items:
             if item.project_key not in view.projects or any(
@@ -1420,20 +1435,17 @@ def sync_projects(
                 def before_commit():
                     if native.read(local_dir, strict=cfg.sync.require_sqlite_registry, publishing=True) != latest:
                         raise FailSafeError("SQLite catalogue changed before publication")
-                    if cfg.sync.require_sqlite_registry:
-                        # Record the debt before publishing even a binding-only change.
-                        # A crash just after installation leaves a complete revision
-                        # and the next full sync must still announce its fingerprint.
-                        marker = _handoff_owed_marker(cfg, machine)
-                        marker.parent.mkdir(parents=True, exist_ok=True)
-                        try:
-                            with marker.open("x", encoding="utf-8") as journal:
-                                journal.write(files_now_utc() + "\n")
-                                journal.flush()
-                                os.fsync(journal.fileno())
-                        except FileExistsError:
-                            if marker.is_symlink() or not marker.is_file():
-                                raise FailSafeError("Invalid pending handoff marker")
+                    # Remember an interrupted publication, even for binding-only changes.
+                    marker = _handoff_owed_marker(cfg, machine)
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        with marker.open("x", encoding="utf-8") as journal:
+                            journal.write(files_now_utc() + "\n")
+                            journal.flush()
+                            os.fsync(journal.fileno())
+                    except FileExistsError:
+                        if marker.is_symlink() or not marker.is_file():
+                            raise FailSafeError("Invalid pending handoff marker")
                     gate.require(OperationKind.PROJECT_SYNC, final=True)
 
                 published = native.publish(root, machine, latest, current, before_commit)
@@ -4346,7 +4358,7 @@ def run_handoff(
     # A run that wrote nothing to the cloud hands nothing off: a new id would
     # make every other machine wait for a "delivery" of what it already has --
     # unless an earlier run wrote and could not announce it (CS-464).
-    project_delivery = cfg.sync.require_sqlite_registry and projects and projects.published
+    project_delivery = sqlite_mode and projects and projects.published
     handed_off = bool(to_cloud > 0 or owed.is_file() or project_delivery)
     own_files: dict = {}
     if handed_off:

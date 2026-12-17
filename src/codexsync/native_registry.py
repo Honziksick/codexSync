@@ -161,6 +161,16 @@ def _pending_desktop_assignments(settings, host_path):
     return set()
 
 
+def protected_chat_assignments(assignments: dict, members: dict, projectless: list) -> set[str]:
+    require(isinstance(assignments, dict), "invalid desktop assignments")
+    require(isinstance(members, dict), "invalid desktop project membership")
+    require(isinstance(projectless, list) and all(_text(tid) for tid in projectless),
+            "invalid projectless chat identifiers")
+    return ({tid for tid, value in assignments.items() if value is not None}
+            | {tid for tid, host in members.items() if host != "local"}
+            | set(projectless))
+
+
 def read(root, *, strict=False, host_root=None, publishing=False):
     try:
         require(
@@ -171,8 +181,9 @@ def read(root, *, strict=False, host_root=None, publishing=False):
         with reader(root / GLOBAL) as settings, reader(root / "state_5.sqlite") as db:
             raw_desktop = {}
             for key, value in settings.execute(
-                "SELECT key,value FROM settings WHERE scope='global' AND key IN (?,?,?,?)",
-                (HOST_MAP, "local-projects", "project-order", "thread-project-assignments"),
+                "SELECT key,value FROM settings WHERE scope='global' AND key IN (?,?,?,?,?,?)",
+                (HOST_MAP, "local-projects", "project-order", "thread-project-assignments",
+                 "thread-project-membership-host-ids", "projectless-thread-ids"),
             ):
                 require(key not in raw_desktop, "duplicate desktop setting")
                 raw_desktop[key] = value
@@ -243,6 +254,11 @@ def read(root, *, strict=False, host_root=None, publishing=False):
                 if pid is not None:
                     require(pid in ids, "orphan chat binding")
                     bindings[tid] = ids[pid]
+            protected = protected_chat_assignments(
+                desktop.get("thread-project-assignments", {}),
+                desktop.get("thread-project-membership-host-ids", {}),
+                desktop.get("projectless-thread-ids", []),
+            )
             desktop_only = set()
             pending_unindexed = set()
             if strict or orphan_ids:
@@ -270,7 +286,7 @@ def read(root, *, strict=False, host_root=None, publishing=False):
                             "desktop binding disagrees with threads.project_id for " + tid)
         require(before == stamp(root), "database changed during read")
         return View(projects, bindings, seen, ids, desktop_only, pending_unindexed,
-                    {reverse[pid] for pid in orphan_ids})
+                    {reverse[pid] for pid in orphan_ids}, protected)
     except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as exc:
         raise FailSafeError("Cannot read SQLite project registry: " + str(exc)) from exc
 
@@ -284,6 +300,7 @@ class View:
     desktop_only: set[str] = field(default_factory=set)
     pending_unindexed: set[str] = field(default_factory=set)
     removed_import_keys: set[str] = field(default_factory=set)
+    protected_assignments: set[str] = field(default_factory=set)
 
     def state(self):
         return {

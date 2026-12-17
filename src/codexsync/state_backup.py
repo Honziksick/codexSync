@@ -462,8 +462,12 @@ def create_state_backup(
     from . import native_registry
     if native_registry.active(state_dir):
         from .config import _paths_overlap
-        workspace = cfg.paths.workspace_root_dir
-        if workspace and _paths_overlap(root.resolve(), workspace.resolve()):
+        shared_roots = (
+            cfg.paths.workspace_root_dir,
+            cfg.state.manifest_file.parent if cfg.state.manifest_file else None,
+        )
+        resolved_root = root.resolve()
+        if any(path is not None and _paths_overlap(resolved_root, path.resolve()) for path in shared_roots):
             raise ConfigError("SQLite backups must be local and outside the shared workspace")
     machine = _machine(cfg)
     waited = _wait_until_closed(

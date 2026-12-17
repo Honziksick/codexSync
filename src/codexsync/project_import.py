@@ -26,6 +26,7 @@ class ImportRoot:
     source: str
     destination: str | None
     status: str
+    identities: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,53 +62,48 @@ class ProjectImportPreview:
     volatile: bool = False
 
 
-def _inspect_root(path: Path, protected: tuple[Path, ...]) -> tuple[str, tuple[int, int] | None]:
-    """Include the identity of the nearest directory in the confirmation basis."""
+def _inspect_root(path: Path, protected: tuple[Path, ...]) -> tuple[str, tuple[tuple[int, int], ...]]:
+    """Record the identities of existing directories, nearest first."""
     if not path.is_absolute() or path.parent == path or ".." in path.parts:
-        return "UNSAFE_DESTINATION", None
+        return "UNSAFE_DESTINATION", ()
     missing = False
-    anchor = None
+    identities = []
     try:
         for parent in (path, *path.parents):
             try:
                 info = parent.lstat()
             except FileNotFoundError:
                 if parent.parent == parent:
-                    return "DRIVE_UNAVAILABLE", None
+                    return "DRIVE_UNAVAILABLE", ()
                 missing = True
                 continue
             if is_link(parent, info):
-                return "UNSAFE_DESTINATION", None
+                return "UNSAFE_DESTINATION", ()
             if not stat.S_ISDIR(info.st_mode):
-                return "PATH_IS_FILE", None
-            if anchor is None:
-                anchor = info.st_dev, info.st_ino
+                return "PATH_IS_FILE", ()
+            identities.append((info.st_dev, info.st_ino))
         if any(_paths_overlap(path, item) for item in protected):
-            return "UNSAFE_DESTINATION", None
+            return "UNSAFE_DESTINATION", ()
     except (OSError, ValueError):
-        return "PATH_UNAVAILABLE", None
-    return ("CREATE_DIRECTORY" if missing else "EXISTS"), anchor
+        return "PATH_UNAVAILABLE", ()
+    return ("CREATE_DIRECTORY" if missing else "EXISTS"), tuple(identities)
 
 
 def _map_roots(
     peer: str, paths: Iterable[str], mapper: Callable[[str, str], str], protected: tuple[Path, ...],
-) -> tuple[tuple[ImportRoot, ...], tuple[tuple[int, int] | None, ...]]:
+) -> tuple[ImportRoot, ...]:
     roots = []
-    anchors = []
     for path in paths:
         try:
             target = mapper(peer, path)
         except RootMappingAmbiguous:
             roots.append(ImportRoot(path, None, "AMBIGUOUS_MAPPING"))
-            anchors.append(None)
         except RootNotPlaced:
             roots.append(ImportRoot(path, None, "NOT_MAPPED"))
-            anchors.append(None)
         else:
-            status, anchor = _inspect_root(Path(target), protected)
-            roots.append(ImportRoot(path, target, status))
-            anchors.append(anchor)
-    return tuple(roots), tuple(anchors)
+            status, identities = _inspect_root(Path(target), protected)
+            roots.append(ImportRoot(path, target, status, identities))
+    return tuple(roots)
 
 
 def visible_projects_by_folder(view: native.View, indexed_folders: dict[str, str]) -> dict[str, str]:
@@ -117,7 +113,7 @@ def visible_projects_by_folder(view: native.View, indexed_folders: dict[str, str
     }
     visible = {}
     for tid, cwd in indexed_folders.items():
-        if cwd and tid not in view.bindings:
+        if cwd and tid not in view.bindings and tid not in view.protected_assignments:
             project, _ = _derive(root_key(cwd), projects)
             if project is not None:
                 visible[tid] = project
@@ -135,6 +131,8 @@ def _chat_status(view: native.View, wanted: str, tid: str, usable: Collection[st
         return "MISSING_HISTORY"
     if bound == wanted:
         return "ALREADY_ASSIGNED"
+    if tid in view.protected_assignments:
+        return "PROTECTED_ASSIGNMENT"
     if visible.get(tid) == wanted:
         return "VISIBLE_BY_FOLDER"
     return "READY"
@@ -151,7 +149,7 @@ def build_import_preview(
         for key, item in peer.projects.items()
     }
     source_owners: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    for key, (roots, _) in mapped.items():
+    for key, roots in mapped.items():
         for root in roots:
             if root.destination is not None:
                 source_owners[root_key(root.destination)][root_key(root.source)].add(key)
@@ -164,9 +162,8 @@ def build_import_preview(
         for root in item["rootPaths"]:
             existing_roots[root_key(root)].add(key)
     items = []
-    root_anchors = {}
     for key, item in sorted(peer.projects.items()):
-        roots, anchors = mapped[key]
+        roots = mapped[key]
         mine = view.projects.get(key)
         destinations = [root_key(root.destination) for root in roots if root.destination is not None]
         codes = []
@@ -199,9 +196,8 @@ def build_import_preview(
         ):
             continue
         items.append(ImportProject(key, item["name"], mine is None, roots, chats, tuple(codes)))
-        root_anchors[key] = anchors
     body = [peer.machine, machine, peer.publication_id, view.ids, volatile,
-            [asdict(item) for item in items], root_anchors]
+            [asdict(item) for item in items]]
     plan_id = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
     return ProjectImportPreview(peer.machine, machine, tuple(items), plan_id, volatile)
 

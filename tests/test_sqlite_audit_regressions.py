@@ -1,6 +1,7 @@
 """Failures observed during the two-PC SQLite preview audit."""
 
 import contextlib
+from dataclasses import replace
 from pathlib import Path
 import json
 import sqlite3
@@ -103,6 +104,64 @@ class AuditTests(fixtures._Workspace):
         plan = app.preview_project_import(target)
         self.assertEqual([item.project_key for item in plan.projects if item.ready], keys)
         return target, home, plan, keys, second
+
+    def test_import_refuses_a_journal_that_reached_commit(self):
+        from codexsync.mutation_journal import JournalState, JournalStore
+
+        cfg, home, plan, _, _ = self.paired_import()
+        store = JournalStore(load_config(cfg).paths.temp_dir)
+        journal = store.begin("sync", "a" * 64, 1)
+        journal = store.transition(journal, JournalState.BACKED_UP)
+        store.transition(journal, JournalState.COMMITTING)
+        before = reg.stamp(home)
+        with patch.object(app, "create_state_backup") as backup, self.assertRaisesRegex(
+            FailSafeError, "Recovery is required",
+        ):
+            app.apply_project_import(cfg, plan.source, plan.plan_id)
+        backup.assert_not_called()
+        self.assertEqual(reg.stamp(home), before)
+        self.assertFalse((self.root / "destination-0").exists())
+
+    def test_import_refuses_if_a_reviewed_folder_is_replaced_before_commit(self):
+        from codexsync.desktop_import import commit
+
+        cfg, home, _, keys, _ = self.paired_import()
+        folder = self.root / "destination-0"
+        folder.mkdir()
+        plan = app.preview_project_import(cfg)
+        expected = reg.stamp(home)
+        checks = iter((False, False, True))
+
+        def final_check():
+            if next(checks):
+                folder.rename(folder.with_name("original-folder"))
+                folder.mkdir()
+
+        with self.assertRaisesRegex(FailSafeError, "Project folder changed"):
+            commit(home, plan.projects, final_check, expected)
+        self.assertFalse(set(keys) & reg.read(home, strict=True).projects.keys())
+        self.assertFalse((self.root / "destination-1").exists())
+        self.assertTrue(folder.is_dir())
+
+    def test_preview_blocks_desktop_protected_chats_and_keeps_empty_project_ready(self):
+        cfg, home, _, keys, second = self.paired_import()
+        desktop = home / reg.GLOBAL
+        change(desktop, "INSERT INTO settings VALUES ('global',?,?)",
+               ("projectless-thread-ids", json.dumps([fixtures.TID])))
+        change(desktop, "INSERT INTO settings VALUES ('global',?,?)",
+               ("thread-project-membership-host-ids", json.dumps({second: "remote-host"})))
+        plan = app.preview_project_import(cfg)
+        blocked, empty = plan.projects
+        self.assertEqual({chat.status for chat in blocked.chats}, {"PROTECTED_ASSIGNMENT"})
+        self.assertFalse(blocked.ready)
+        self.assertTrue(empty.ready)
+        change(desktop, "DELETE FROM settings WHERE key='thread-project-membership-host-ids'")
+        change(desktop, "INSERT OR REPLACE INTO settings VALUES ('global',?,?)",
+               ("thread-project-assignments", json.dumps({second: {"projectKind": "remote", "projectId": "cloud"}})))
+        plan = app.preview_project_import(cfg)
+        self.assertEqual({chat.status for chat in plan.projects[0].chats}, {"PROTECTED_ASSIGNMENT"})
+        app.apply_project_import(cfg, plan.source, plan.plan_id)
+        self.assertIn(keys[1], reg.read(home, strict=True).projects)
 
     def test_import_registers_declared_shared_folders_on_all_projects(self):
         target, home, plan, keys, second = self.paired_import(shared_import_root=True)
@@ -439,6 +498,21 @@ class AuditTests(fixtures._Workspace):
         self.assertTrue(app.run_handoff(a).handed_off)
         self.assertFalse(app.run_handoff(a).handed_off)
 
+    def test_detected_sqlite_delivers_assignment_only_changes_without_strict_mode(self):
+        from codexsync.handoff import path_key, read_board as read_handoffs
+
+        cfg, home = self.machine_with_catalog("Laptop")
+        cfg.write_text(cfg.read_text().replace("require_sqlite_registry = true", "require_sqlite_registry = false"))
+        app.run_handoff(cfg)
+        change(home / "state_5.sqlite", "UPDATE threads SET project_id=NULL")
+        self.assertTrue(app.run_handoff(cfg).handed_off)
+        config = load_config(cfg)
+        own = read_handoffs(config.handoff.root_dir).own("Laptop")
+        receipts = reg.board_at(app.projects_root(config)).receipts
+        self.assertTrue(receipts)
+        self.assertTrue({path_key(f"../{reg.DIRECTORY}/{name}") for name in receipts} <= own.files.keys())
+        self.assertFalse(app.run_handoff(cfg).handed_off)
+
     def test_repeated_content_with_frozen_clock_never_reuses_a_revision_slot(self):
         cfg,home = self.machine_with_catalog()
         with patch.object(reg,"now_utc",return_value="2026-12-14T12:00:00Z"):
@@ -477,6 +551,18 @@ class AuditTests(fixtures._Workspace):
         with self.assertRaises((ConfigError,FailSafeError)):
             state_backup.create_state_backup(load_config(cfg),gate=self.gate)
         self.assertFalse((self.workspace/"copies").exists())
+
+    def test_sqlite_backup_cannot_use_manifest_parent_with_explicit_paths(self):
+        path, _ = self.machine_with_catalog()
+        cfg = load_config(path)
+        shared = self.root / "shared-manifest"
+        copies = shared / "copies"
+        cfg = replace(cfg, paths=replace(cfg.paths, workspace_root_dir=None),
+                      state=replace(cfg.state, manifest_file=shared / "manifest.json"),
+                      state_backup=replace(cfg.state_backup, root_dir=copies))
+        with self.assertRaisesRegex(ConfigError, "SQLite backups must be local"):
+            state_backup.create_state_backup(cfg, gate=self.gate)
+        self.assertFalse(copies.exists())
 
     def test_old_safety_profile_does_not_publish_when_source_host_map_disappears(self):
         cfg,home = self.machine_with_catalog()

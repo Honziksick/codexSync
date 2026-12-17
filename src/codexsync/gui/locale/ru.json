@@ -19,6 +19,7 @@
   "projects.import.ALREADY_ASSIGNED": "Уже привязан",
   "projects.import.DIFFERENT_PROJECT": "В другом проекте",
   "projects.import.WAITING_FOR_INDEX": "Ожидает индексации Codex",
+  "projects.import.PROTECTED_ASSIGNMENT": "Локальная привязка чата защищена",
   "projects.import.MISSING_HISTORY": "Проверьте историю чата",
   "projects.import.LOCAL_ROOTS_DIFFER": "Локальные папки отличаются",
   "projects.import.LOCAL_PROJECT_COLLISION": "Папка другого проекта",

@@ -314,7 +314,7 @@ def run_desktop_catalogue_probe():
 def run_paired_import_probe():
     from uuid import uuid4
     from codexsync.desktop_import import commit
-    from codexsync.project_import import ImportChat, ImportProject, ImportRoot
+    from codexsync.project_import import ImportChat, ImportProject, ImportRoot, _inspect_root
 
     home, roots = setup("paired-import")
     files = synthetic_files(home, roots[0])
@@ -330,7 +330,7 @@ def run_paired_import_probe():
     finally:
         db.close()
     items = [
-        ImportProject(str(uuid4()), name, True, (ImportRoot(str(path), str(path), "EXISTS"),),
+        ImportProject(str(uuid4()), name, True, (ImportRoot(str(path), str(path), *_inspect_root(path, ())),),
                       tuple(ImportChat(tid, "READY") for tid in chats), ())
         for name, path, chats in [("Populated", roots[0], ids), ("Empty", roots[1], [])]
     ]

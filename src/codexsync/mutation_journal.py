@@ -224,6 +224,30 @@ class JournalStore:
         """
         if machine_id is not None:
             self.close_abandoned(machine_id)
+        self.require_clear(family, machine_id=machine_id, superseding=superseding,
+                           local_state_only=local_state_only)
+        journal = MutationJournal(
+            str(uuid4()),
+            family,
+            JournalState.PREPARED,
+            _now(),
+            plan_hash,
+            action_count,
+            backup_snapshot,
+            dict(counts) if counts is not None else None,
+            origin,
+            machine_id=normalize_machine_id(machine_id) if machine_id is not None else None,
+            superseding=superseding,
+            requires_rollback_receipt=requires_rollback_receipt,
+        )
+        self.write(journal)
+        return journal
+
+    def require_clear(
+        self, family: str, *, machine_id: str | None = None,
+        superseding: str | None = None, local_state_only: bool = False,
+    ) -> None:
+        """Check the same recovery barrier without opening a new journal."""
         pending = [
             journal for journal in self.non_terminal()
             if superseding is None or journal.operation_id != superseding
@@ -251,22 +275,6 @@ class JournalStore:
                 state=blocker.state.value,
                 machine=blocker.machine_id,
             )
-        journal = MutationJournal(
-            str(uuid4()),
-            family,
-            JournalState.PREPARED,
-            _now(),
-            plan_hash,
-            action_count,
-            backup_snapshot,
-            dict(counts) if counts is not None else None,
-            origin,
-            machine_id=normalize_machine_id(machine_id) if machine_id is not None else None,
-            superseding=superseding,
-            requires_rollback_receipt=requires_rollback_receipt,
-        )
-        self.write(journal)
-        return journal
 
     def close_abandoned(self, machine_id: str) -> list[MutationJournal]:
         """Close this machine's journals whose run stopped before the commit phase.

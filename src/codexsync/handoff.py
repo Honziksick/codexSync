@@ -439,9 +439,13 @@ class Fingerprinter:
         # The catalogue lives beside the manifest, outside the mirror.
         # Include every immutable revision so delivery can tolerate a newer
         # publication, but cannot mistake a missing parent for a complete run.
-        if cfg.sync.require_sqlite_registry and cfg.state.manifest_file:
+        if cfg.state.manifest_file:
             from . import native_registry
             from .exceptions import FailSafeError
+            from .state_locator import locate_local_state_dir
+
+            if strict and not native_registry.active(locate_local_state_dir(cfg)):
+                return marks
 
             try:
                 board = native_registry.board_at(cfg.state.manifest_file.parent / native_registry.DIRECTORY)

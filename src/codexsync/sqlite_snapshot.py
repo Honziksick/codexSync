@@ -35,10 +35,6 @@ def _verified_recycled_tail(
     if not last_commit or len(index) < 136 or index[:48] != index[48:96]:
         return False
     current_salt = wal[16:24]
-    stale_salt = wal[offset + 8:offset + 16]
-    preceding_generation = (int.from_bytes(current_salt[:4], "big") - 1) & 0xFFFFFFFF
-    if int.from_bytes(stale_salt[:4], "big") != preceding_generation or stale_salt[4:] == current_salt[4:]:
-        return False
     frame_size = 24 + page_size
     stamp_order = next((
         endian for endian in ("<", ">") if struct.unpack(endian + "I", index[:4])[0] == 3007000
@@ -59,11 +55,15 @@ def _verified_recycled_tail(
         return False
     if (ck1, ck2) != struct.unpack(">II", wal[last_commit + 16:last_commit + 24]):
         return False
-    # A later current-generation frame would indicate damage or a mixed
-    # capture, rather than a tail left behind by a reset.
-    return all(
-        wal[pos + 8:pos + 16] != current_salt for pos in range(offset, len(wal), frame_size)
-    )
+    # Several resets can overwrite the same prefix. Check all remaining
+    # frames for older salts, using unsigned generations across wraparound.
+    generation, random_salt = struct.unpack(">II", current_salt)
+    for pos in range(offset, len(wal), frame_size):
+        stale_generation, stale_random_salt = struct.unpack_from(">II", wal, pos + 8)
+        age = (generation - stale_generation) & 0xFFFFFFFF
+        if not 0 < age < 0x80000000 or stale_random_salt == random_salt:
+            return False
+    return True
 
 
 def materialize_database(

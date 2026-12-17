@@ -33,6 +33,7 @@ def _write(db, home, items):
     assignments = _setting(db, ASSIGNMENTS, {})
     members = _setting(db, MEMBERS, {})
     unbound = _setting(db, "projectless-thread-ids", [])
+    protected = native.protected_chat_assignments(assignments, members, unbound)
     host = next((name for name in hosts if name.startswith("local:") and
                  root_key(name[6:]) == root_key(str(home.absolute()))), "local:" + str(home.absolute()))
     mapping = hosts.setdefault(host, {})
@@ -71,8 +72,7 @@ def _write(db, home, items):
             if chat.status in SATISFIED:
                 continue
             tid = chat.thread_id
-            require(chat.status == "READY" and assignments.get(tid) is None
-                    and members.get(tid, "local") == "local" and tid not in unbound,
+            require(chat.status == "READY" and tid not in protected,
                     "Chat has a protected desktop assignment")
             updated = db.execute("UPDATE main.threads SET project_id=? WHERE id=? AND project_id IS NULL",
                                  (mapping[key], tid))
@@ -99,23 +99,30 @@ def _new_folders():
         raise
 
 
-def _prepare_folder(root, created):
+def _check_folder(root, created, *, complete=False):
     path = Path(root.destination)
-    if root.status == "EXISTS":
-        require(_inspect_root(path, ())[0] == "EXISTS", "Project folder changed")
-        return
-    for folder in (*reversed(path.parents), path):
-        if folder == folder.parent:
-            continue
-        status, _ = _inspect_root(folder, ())
-        if status == "EXISTS":
-            require(folder != path or folder in created, "Project folder appeared during import")
-            continue
-        require(status == "CREATE_DIRECTORY", "Unsafe project folder")
+    chain = (path, *path.parents)
+    status, actual = _inspect_root(path, ())
+    reviewed = root.identities
+    require(root.status in {"EXISTS", "CREATE_DIRECTORY"} and reviewed
+            and status in {"EXISTS", "CREATE_DIRECTORY"} and (not complete or status == "EXISTS")
+            and len(actual) >= len(reviewed) and actual[-len(reviewed):] == reviewed,
+            "Project folder changed")
+    missing = len(chain) - len(actual)
+    new = len(actual) - len(reviewed)
+    require(all(created.get(folder) == actual[index:] for index, folder in enumerate(
+        chain[missing:missing + new]
+    )), "Project folder changed")
+    return chain[:missing], actual
+
+
+def _prepare_folder(root, created):
+    missing, parents = _check_folder(root, created)
+    for folder in reversed(missing):
         folder.mkdir()
-        status, identity = _inspect_root(folder, ())
-        require(status == "EXISTS", "Project folder changed during creation")
-        created[folder] = identity
+        status, identities = _inspect_root(folder, ())
+        require(status == "EXISTS" and identities[1:] == parents, "Project folder changed during creation")
+        created[folder] = parents = identities
 
 
 def commit(home, items, final_check, expected):
@@ -139,15 +146,17 @@ def commit(home, items, final_check, expected):
                     db.execute(f"PRAGMA {schema}.synchronous=FULL")
                 with _new_folders() as created, db:
                     db.execute("BEGIN EXCLUSIVE")
+                    final_check()
+                    roots = [root for item in items for root in item.roots]
+                    for root in roots:
+                        _prepare_folder(root, created)
                     _write(db, home, items)
                     for schema in ("main", "desktop"):
                         require(db.execute(f"PRAGMA {schema}.quick_check").fetchall() == [("ok",)],
                                 "Database integrity check failed")
                     final_check()
-                    for item in items:
-                        for root in item.roots:
-                            _prepare_folder(root, created)
-                    final_check()
+                    for root in roots:
+                        _check_folder(root, created, complete=True)
             finally:
                 if original == "wal":
                     require(db.execute("PRAGMA main.journal_mode=WAL").fetchone()[0] == "wal",
